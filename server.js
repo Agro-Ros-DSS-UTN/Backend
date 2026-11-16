@@ -1,3 +1,12 @@
+/**
+ * @file server.js
+ * @description Punto de entrada principal del servidor backend de la aplicación CRM AgroRos.
+ * Configura la instancia de Express, middlewares globales de seguridad (CORS, Helmet/headers, rate limiting),
+ * compresión de respuestas, parseo de cuerpos JSON con límites dinámicos, rutas públicas y autenticadas,
+ * manejo centralizado de errores, conexión a la base de datos MySQL con migraciones automáticas
+ * y ejecución de tareas programadas (cron jobs) para recordatorios de tareas.
+ */
+
 import express from 'express';
 import cors from 'cors';
 import compression from 'compression';
@@ -11,13 +20,22 @@ import { errorHandler, notFoundHandler } from './src/shared/middlewares/errorHan
 import { pendingMigrations, runMigrations } from './src/shared/db/migrator.js';
 import { runTaskReminderSweep } from './src/modules/task/taskReminders.job.js';
 
+// Valida que todas las variables de entorno requeridas estén correctamente configuradas antes de iniciar.
 assertServerEnv();
 
+// Inicialización de la aplicación Express
 const app = express();
+
+// Deshabilita la cabecera 'X-Powered-By' para no revelar que el servidor corre sobre Express (buena práctica de seguridad).
 app.disable('x-powered-by');
+
+// Configuración de confianza en proxies reversos (por ejemplo, Nginx, Cloudflare o balanceadores de carga).
 app.set('trust proxy', /^\d+$/.test(String(env.trustProxy)) ? Number(env.trustProxy) : env.trustProxy === 'true');
 
+// Cabeceras de seguridad HTTP básicas (protección contra clickjacking, XSS, MIME sniffing, etc.)
 app.use(securityHeaders);
+
+// Configuración de CORS (Cross-Origin Resource Sharing)
 app.use(cors({
   origin(origin, cb) {
     // Sin Origin: llamadas del mismo servidor, curl o apps nativas (igual pasan por el token).
@@ -26,18 +44,22 @@ app.use(cors({
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  maxAge: 600,
+  maxAge: 600, // Cachea las respuestas preflight (OPTIONS) por 10 minutos
 }));
+
 // Respuestas comprimidas (gzip): las listas pesan hasta 8 veces menos, clave en el
 // celular. Las de /auth no se comprimen porque llevan el token de sesión.
 app.use(compression({
   threshold: 1024,
   filter: (req, res) => !req.path.startsWith('/auth/') && compression.filter(req, res),
 }));
+
 // Los dos lectores de JSON se crean una sola vez: 10 MB para las rutas con archivos
 // (fotos, audios, firmas) y el límite general para el resto.
 const jsonUpload = express.json({ limit: '10mb' });
 const jsonDefault = express.json({ limit: env.bodyLimit });
+
+// Middleware para aplicar el parser de JSON adecuado según la ruta (archivos pesados vs solicitudes estándar)
 app.use((req, res, next) => {
   const isUploadRoute = req.path.startsWith('/activities') ||
     req.path.includes('/evaluations') ||
@@ -47,6 +69,8 @@ app.use((req, res, next) => {
     req.path.startsWith('/catalog') || req.path.startsWith('/products');
   return (isUploadRoute ? jsonUpload : jsonDefault)(req, res, next);
 });
+
+// Limitador de tasa de solicitudes (Rate Limiting) para prevenir ataques de fuerza bruta o saturación
 app.use(apiLimiter);
 
 // La raíz responde sin sesión, para que abrir la dirección de la API en el
@@ -55,6 +79,7 @@ app.get('/', (req, res) => {
   res.json({ name: 'API CRM AgroRos', status: 'ok', health: '/api/health' });
 });
 
+// Endpoint público para verificación del estado del servicio y conexión a la base de datos
 app.get('/api/health', async (req, res) => {
   try {
     await sequelize.authenticate();
@@ -64,11 +89,23 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Middleware global de autenticación: verifica tokens en las rutas de la API
 app.use(authenticateAll);
+
+// Registro del árbol completo de rutas de la aplicación
 app.use(routes);
+
+// Middleware para capturar y responder a rutas inexistentes (404 Not Found)
 app.use(notFoundHandler);
+
+// Middleware global para el manejo y formateo centralizado de errores
 app.use(errorHandler);
 
+/**
+ * Función principal de arranque del servidor.
+ * Conecta a la base de datos, ejecuta migraciones pendientes, levanta el puerto HTTP
+ * y programa los jobs periódicos de recordatorios.
+ */
 const start = async () => {
   try {
     await sequelize.authenticate();
@@ -90,14 +127,16 @@ const start = async () => {
     }
   }
 
+  // Inicia la escucha de conexiones entrantes en el puerto configurado
   app.listen(env.port, () => console.log(`API CRM AgroRos en el puerto ${env.port}`));
 
   // Recordatorios de tareas (mail 48 h / 24 h antes). Nunca tira abajo el servidor.
   const sweep = () => runTaskReminderSweep().catch((err) => console.error('[taskReminders]', err.message));
-  sweep();
-  cron.schedule('*/30 * * * *', sweep);
+  sweep(); // Ejecución inmediata al iniciar
+  cron.schedule('*/30 * * * *', sweep); // Ejecución programada cada 30 minutos
 };
 
+// Disparo del proceso de inicio con captura de fallos críticos
 start().catch((err) => {
   console.error("[arranque] Error:", err);
   process.exit(1);

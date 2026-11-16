@@ -1,3 +1,12 @@
+/**
+ * @file user.service.js
+ * @description Servicio de lógica de negocio para la gestión de usuarios y autenticación.
+ * Implementa el flujo seguro de autenticación con bcrypt y protección contra ataques de temporización,
+ * emisión y renovación de tokens JWT, control de sesiones concurrentes (`tokenVersion`),
+ * validación rigurosa de contraseñas, políticas de seguridad según el rol (administrador o vendedor),
+ * y administración de fotos de perfil y zonas geográficas de venta.
+ */
+
 import bcrypt from 'bcrypt';
 import { USER_ROLES, ACCOUNT_STATUSES } from './user.entity.js';
 import * as userRepository from './user.repository.js';
@@ -5,15 +14,33 @@ import { generateToken, invalidateUserCache, normalizeRole } from '../../shared/
 import { AppError, badRequest, conflict, forbidden, notFound, pick } from '../../shared/utils/http.js';
 import { dataUrl, parseDate, required, text } from '../../shared/utils/validation.js';
 
+/** Rondas de sal utilizadas por bcrypt para el hashing de contraseñas */
 const SALT_ROUNDS = 12;
+
 // Hash fijo para comparar aunque el usuario no exista: misma demora en ambos casos.
+// Mitiga ataques de temporización (timing attacks) para que la respuesta tarde lo mismo
+// si el usuario no existe que si la contraseña es incorrecta.
 const DUMMY_HASH = bcrypt.hashSync('usuario-inexistente', SALT_ROUNDS);
 
+/**
+ * Normaliza y valida una cadena de rol al formato esperado en la base de datos.
+ * @param {string} role - Rol recibido.
+ * @returns {string|null} Rol canónico ('administrador' o 'vendedor') o null si es inválido.
+ */
 const roleDb = (role) => (normalizeRole(role) === 'admin' ? 'administrador' : normalizeRole(role) === 'vendedor' ? 'vendedor' : null);
 
 // Regla única (P-6), la misma que muestran Usuarios y Mi perfil: entre 8 y 64
 // caracteres, con al menos una mayúscula, un número y un símbolo.
 export const PASSWORD_RULE = 'entre 8 y 64 caracteres, con al menos una mayúscula, un número y un símbolo';
+
+/**
+ * Valida que una contraseña cumpla con los requisitos mínimos de seguridad y complejidad.
+ * Requiere entre 8 y 64 caracteres, al menos una mayúscula, un dígito numérico y un carácter especial.
+ * 
+ * @param {string} pw - Contraseña en texto plano a validar.
+ * @returns {string} Contraseña validada.
+ * @throws {AppError} badRequest si la contraseña no cumple la política.
+ */
 export const validatePassword = (pw) => {
   const s = String(pw || '');
   const ok = s.length >= 8 && s.length <= 64 && /[A-Z]/.test(s) && /\d/.test(s) && /[^A-Za-z0-9]/.test(s);
@@ -22,6 +49,13 @@ export const validatePassword = (pw) => {
 };
 
 // Respuesta pública de un usuario.
+/**
+ * Transforma un registro de Usuario en un DTO seguro para respuestas públicas de la API.
+ * Oculta hashes de contraseñas y metadatos internos, formateando la zona geográfica y la antigüedad.
+ * 
+ * @param {Object} u - Instancia de Sequelize o JSON de usuario.
+ * @returns {Object|null} Objeto serializado del usuario o null si no se proporciona.
+ */
 export const serializeUser = (u) => {
   if (!u) return null;
   const j = typeof u.toJSON === 'function' ? u.toJSON() : u;
@@ -40,6 +74,13 @@ export const serializeUser = (u) => {
   };
 };
 
+/**
+ * Filtra, sanitiza y valida los datos permitidos recibidos en el cuerpo de la petición
+ * para la creación o actualización de un usuario.
+ * 
+ * @param {Object} body - Datos de entrada de la solicitud.
+ * @returns {Object} Objeto con las propiedades permitidas ya sanitizadas.
+ */
 const userData = (body) => {
   const out = pick(body, ['fullName', 'email', 'phone', 'role', 'accountStatus', 'hireDate']);
   if (out.fullName !== undefined) out.fullName = text(out.fullName, 'fullName', 150);
@@ -59,13 +100,23 @@ const userData = (body) => {
 
 // ── Autenticación ──
 
+/**
+ * Autentica un usuario verificando sus credenciales y estado de cuenta.
+ * Si las credenciales son válidas, actualiza la fecha de último acceso y emite un token JWT.
+ * Realiza además una migración transparente del hash si este fue creado con un costo de sal menor al configurado.
+ * 
+ * @param {Object} body - Credenciales recibidas ({ idUser, password, rememberMe }).
+ * @returns {Promise<Object>} Objeto con el token JWT, mensaje y datos del usuario serializado.
+ */
 export const loginUser = async (body) => {
   const idUser = String(body?.idUser || body?.id || '').trim();
   const password = String(body?.password || '');
   if (!idUser || !password) throw badRequest('Ingresá usuario y contraseña');
 
+  // Busca el usuario con sus datos de autenticación (passwordHash)
   const user = await userRepository.findAuthById(idUser);
   const ok = await bcrypt.compare(password, user?.passwordHash || DUMMY_HASH);
+  
   // Mismo mensaje para usuario inexistente o contraseña incorrecta (no revela qué usuarios existen).
   if (!user || !ok) throw new AppError(401, 'Usuario o contraseña incorrectos', { code: 'INVALID_CREDENTIALS' });
   if (user.accountStatus !== 'Activo') throw new AppError(403, 'La cuenta está desactivada. Contactá a la administración.', { code: 'ACCOUNT_DISABLED' });
@@ -88,17 +139,33 @@ export const loginUser = async (body) => {
   };
 };
 
+/**
+ * Obtiene el perfil completo del usuario autenticado actualmente, incluyendo su zona geográfica y foto de perfil.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @returns {Promise<Object>} Usuario serializado con avatar y zona.
+ */
 export const getCurrentUser = async (idUser) => {
   const u = await userRepository.findByIdWithZone(idUser, { withImage: true });
   if (!u) throw notFound('Usuario');
   return serializeUser(u);
 };
 
+/**
+ * Permite a un usuario cambiar su contraseña validando la contraseña actual.
+ * Incrementa `tokenVersion` para cerrar sesiones abiertas en otros dispositivos y emite un nuevo token.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @param {Object} body - Objeto con { currentPassword, newPassword }.
+ * @param {Object} [options] - Opciones de sesión ({ long }).
+ * @returns {Promise<Object>} Mensaje de éxito y el nuevo token JWT.
+ */
 export const changeUserPassword = async (idUser, body, { long = false } = {}) => {
   const { currentPassword, newPassword } = body || {};
   required({ currentPassword, newPassword }, ['currentPassword', 'newPassword']);
   validatePassword(newPassword);
   const user = await userRepository.findAuthById(idUser);
+  // Comprueba que la contraseña anterior sea válida
   if (!(await bcrypt.compare(String(currentPassword), user.passwordHash))) {
     throw badRequest('La contraseña actual no es correcta', { currentPassword: 'incorrect' });
   }
@@ -111,8 +178,22 @@ export const changeUserPassword = async (idUser, body, { long = false } = {}) =>
 
 // Token nuevo con la misma duración que el actual. verifyToken ya comprobó que el
 // usuario existe, está activo y que la sesión no fue cerrada.
+/**
+ * Emite un nuevo token JWT para la sesión activa sin solicitar credenciales nuevamente.
+ * 
+ * @param {Object} user - Datos del usuario autenticado.
+ * @param {Object} [options] - Parámetros del token ({ long }).
+ * @returns {Object} Objeto conteniendo el nuevo token.
+ */
 export const refreshSession = (user, { long = false } = {}) => ({ token: generateToken(user, { long }) });
 
+/**
+ * Invalida de forma global todas las sesiones activas del usuario en cualquier dispositivo
+ * incrementando el contador de versión del token en la base de datos.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @returns {Promise<Object>} Mensaje de confirmación.
+ */
 export const logoutEverywhere = async (idUser) => {
   const user = await userRepository.findAuthById(idUser);
   if (!user) throw notFound('Usuario');
@@ -124,6 +205,12 @@ export const logoutEverywhere = async (idUser) => {
 
 // ── ABM de usuarios ──
 
+/**
+ * Lista los usuarios del sistema adaptando la respuesta según los permisos del solicitante.
+ * 
+ * @param {Object} context - Parámetros de autorización ({ admin }).
+ * @returns {Promise<Array<Object>>} Lista de usuarios serializados.
+ */
 export const listUsers = async ({ admin }) => {
   // El vendedor necesita la lista para asignar tareas: solo ve datos mínimos de usuarios activos.
   if (!admin) {
@@ -134,6 +221,14 @@ export const listUsers = async ({ admin }) => {
   return users.map(serializeUser);
 };
 
+/**
+ * Obtiene la información detallada de un usuario específico.
+ * Solo accesible para administradores o para el propio usuario consultado.
+ * 
+ * @param {string} idUser - Identificador del usuario a consultar.
+ * @param {Object} context - Contexto de autorización ({ admin, currentUserId }).
+ * @returns {Promise<Object>} Usuario serializado con su zona comercial.
+ */
 export const getUser = async (idUser, { admin, currentUserId }) => {
   if (!admin && idUser !== currentUserId) throw forbidden();
   const u = await userRepository.findByIdWithZone(idUser);
@@ -141,11 +236,21 @@ export const getUser = async (idUser, { admin, currentUserId }) => {
   return serializeUser(u);
 };
 
+/**
+ * Registra un nuevo usuario en el sistema.
+ * Valida formato del identificador, fortaleza de contraseña, unicidad en base de datos
+ * y genera el hash seguro antes de persistir.
+ * 
+ * @param {Object} body - Datos del usuario a dar de alta.
+ * @returns {Promise<Object>} Usuario creado y serializado.
+ */
 export const createUser = async (body) => {
   const idUser = String(body?.idUser || '').trim();
   required({ ...body, idUser }, ['idUser', 'fullName', 'password']);
+  // Exige formato alfanumérico limpio para el identificador de usuario
   if (!/^[A-Za-z0-9._-]{3,20}$/.test(idUser)) throw badRequest('El ID de usuario debe tener 3 a 20 caracteres: letras, números, punto, guion o guion bajo', { idUser: 'format' });
   validatePassword(body.password);
+  // Previene duplicación de identificadores de usuario
   if (await userRepository.findById(idUser)) throw conflict(`Ya existe un usuario con el ID "${idUser}"`);
   const data = userData(body);
   const u = await userRepository.create({
@@ -158,6 +263,16 @@ export const createUser = async (body) => {
   return serializeUser(u);
 };
 
+/**
+ * Actualiza los datos de un usuario existente aplicando restricciones basadas en rol.
+ * Los usuarios no administradores solo pueden editar información de contacto básica.
+ * Los cambios de contraseña o cambios de rol/estado invalidan sesiones activas.
+ * 
+ * @param {string} idUser - Identificador del usuario a modificar.
+ * @param {Object} body - Datos a actualizar.
+ * @param {Object} context - Contexto de autorización ({ admin, currentUserId }).
+ * @returns {Promise<Object>} Mensaje, datos actualizados y nuevo token si corresponde.
+ */
 export const updateUser = async (idUser, body, { admin, currentUserId }) => {
   const own = idUser === currentUserId;
   if (!admin && !own) throw forbidden();
@@ -171,10 +286,13 @@ export const updateUser = async (idUser, body, { admin, currentUserId }) => {
     delete data.accountStatus;
     delete data.hireDate;
   }
+  // Reglas de negocio para evitar desconfiguraciones accidentales
   if (own && data.accountStatus === 'Inactivo') throw badRequest('No podés desactivar tu propia cuenta');
   if (own && data.role && data.role !== u.role) throw badRequest('No podés cambiar tu propio rol');
 
   let invalidate = (data.role && data.role !== u.role) || (data.accountStatus && data.accountStatus !== u.accountStatus);
+  
+  // Flujo de actualización de contraseña
   if (body?.password) {
     validatePassword(body.password);
     if (!admin || own) {
@@ -193,6 +311,7 @@ export const updateUser = async (idUser, body, { admin, currentUserId }) => {
     invalidate = true;
   }
   Object.assign(u, data);
+  // Si cambiaron roles, contraseñas o estado, invalida sesiones existentes
   if (invalidate) u.tokenVersion += 1;
   await userRepository.save(u);
   invalidateUserCache(idUser);
@@ -204,6 +323,15 @@ export const updateUser = async (idUser, body, { admin, currentUserId }) => {
   };
 };
 
+/**
+ * Elimina a un usuario del sistema.
+ * Impide la autoeliminación de la cuenta en uso y captura restricciones de claves foráneas
+ * para sugerir la desactivación en caso de poseer registros históricos asociados.
+ * 
+ * @param {string} idUser - Identificador del usuario a eliminar.
+ * @param {Object} context - Contexto del solicitante ({ currentUserId }).
+ * @returns {Promise<Object>} Mensaje de confirmación.
+ */
 export const removeUser = async (idUser, { currentUserId }) => {
   if (idUser === currentUserId) throw badRequest('No podés eliminar tu propia cuenta');
   const u = await userRepository.findById(idUser);
@@ -211,6 +339,7 @@ export const removeUser = async (idUser, { currentUserId }) => {
   try {
     await userRepository.destroy(u);
   } catch (err) {
+    // Si el usuario tiene registros vinculados por clave foránea, se previene el borrado
     if (err.name === 'SequelizeForeignKeyConstraintError') {
       throw conflict('El usuario tiene actividades, oportunidades u otros registros a su nombre. Desactivá la cuenta en lugar de eliminarla.');
     }
@@ -220,12 +349,27 @@ export const removeUser = async (idUser, { currentUserId }) => {
   return { message: 'Usuario eliminado' };
 };
 
+/**
+ * Obtiene la imagen de perfil de un usuario identificado por su `idUser`.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @returns {Promise<Object>} Objeto con { idUser, profileImage }.
+ */
 export const getUserImage = async (idUser) => {
   const u = await userRepository.findWithImageById(idUser, { attributes: ['idUser', 'profileImage'] });
   if (!u) throw notFound('Usuario');
   return { idUser: u.idUser, profileImage: u.profileImage || null };
 };
 
+/**
+ * Actualiza o elimina la foto de perfil de un usuario.
+ * Valida que la imagen provenga en formato Data URL válido y no supere el tamaño límite permitido.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @param {Object} body - Objeto conteniendo `{ profileImage }`.
+ * @param {Object} context - Contexto de autorización ({ admin, currentUserId }).
+ * @returns {Promise<Object>} Objeto con los datos actualizados de la imagen.
+ */
 export const updateUserImage = async (idUser, body, { admin, currentUserId }) => {
   if (!admin && idUser !== currentUserId) throw forbidden();
   const u = await userRepository.findById(idUser);
@@ -236,6 +380,13 @@ export const updateUserImage = async (idUser, body, { admin, currentUserId }) =>
   return { idUser, profileImage: img || null };
 };
 
+/**
+ * Consulta la lista de localidades que componen la zona de trabajo asignada a un vendedor.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @param {Object} context - Contexto de autorización ({ admin, currentUserId }).
+ * @returns {Promise<Array<Object>>} Lista de localidades de la zona.
+ */
 export const getUserZone = async (idUser, { admin, currentUserId }) => {
   if (!admin && idUser !== currentUserId) throw forbidden();
   const u = await userRepository.findByIdWithZone(idUser);
@@ -243,6 +394,14 @@ export const getUserZone = async (idUser, { admin, currentUserId }) => {
   return serializeUser(u).zone;
 };
 
+/**
+ * Asigna o reemplaza las localidades que conforman la zona de trabajo de un usuario.
+ * Valida la existencia de cada una de las localidades enviadas antes de aplicar la asociación.
+ * 
+ * @param {string} idUser - Identificador del usuario.
+ * @param {Object} body - Objeto con `{ localityIds }`.
+ * @returns {Promise<Array<Object>>} Lista actualizada de localidades de la zona.
+ */
 export const updateUserZone = async (idUser, body) => {
   const ids = Array.isArray(body?.localityIds) ? [...new Set(body.localityIds.map(String))] : null;
   if (!ids) throw badRequest('Enviá localityIds como lista');
@@ -257,6 +416,17 @@ export const updateUserZone = async (idUser, body) => {
 
 // Zona del vendedor, para las reglas de otras entidades (por ejemplo, quién puede
 // editar una empresa).
+/**
+ * Retorna los identificadores de localidades de la zona de un vendedor para validaciones entre módulos.
+ * @param {string} idUser - Identificador del usuario vendedor.
+ * @returns {Promise<Array<number>>} Lista de IDs de localidades asignadas.
+ */
 export const zoneLocalityIds = (idUser) => userRepository.findZoneLocalityIds(idUser);
 
+/**
+ * Verifica si una localidad dada pertenece a la zona asignada a un vendedor.
+ * @param {string} idUser - Identificador del usuario.
+ * @param {number|string} localityId - Identificador de la localidad.
+ * @returns {Promise<boolean>} True si la localidad pertenece a la zona.
+ */
 export const isLocalityInZone = (idUser, localityId) => userRepository.hasLocalityInZone(idUser, localityId);
