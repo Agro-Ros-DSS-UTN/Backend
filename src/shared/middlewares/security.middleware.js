@@ -174,6 +174,16 @@ export const loginLimiterByUser = rateLimit({
 export const loginLimiterByIp = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, skipSuccessful: true });
 
 /**
+ * Limitador para generación de desafíos CAPTCHA:
+ * Máximo 30 desafíos por minuto por dirección IP para impedir recolección masiva.
+ */
+export const captchaLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: 'Pediste demasiados códigos de verificación. Esperá un momento y volvé a probar.',
+});
+
+/**
  * Limitador general de peticiones a la API:
  * Máximo 300 peticiones por minuto por cada dirección IP, para evitar saturación y abusos de tráfico.
  */

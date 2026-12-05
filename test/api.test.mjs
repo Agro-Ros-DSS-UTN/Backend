@@ -27,7 +27,7 @@ const enc = (mime, buf) => `data:${mime};base64,${Buffer.from(buf).toString('bas
 let A; let V1; let V2;
 
 before(async () => {
-  server = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  server = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), CAPTCHA_ENABLED: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('El servidor no arrancó')), 20000);
     server.stdout.on('data', (d) => { if (String(d).includes('puerto')) { clearTimeout(t); resolve(); } });

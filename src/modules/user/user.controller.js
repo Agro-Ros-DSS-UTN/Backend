@@ -8,6 +8,8 @@
  */
 
 import { isAdmin } from '../../shared/middlewares/auth.middleware.js';
+import { createCaptchaChallenge } from '../../shared/middlewares/captcha.middleware.js';
+import { env } from '../../shared/config/env.js';
 import { asyncHandler } from '../../shared/utils/http.js';
 import * as userService from './user.service.js';
 
@@ -15,6 +17,16 @@ import * as userService from './user.service.js';
 export { PASSWORD_RULE, validatePassword, serializeUser } from './user.service.js';
 
 // ── Autenticación ──
+
+/**
+ * Endpoint público para generar un desafío CAPTCHA antes del inicio de sesión.
+ */
+export const captcha = asyncHandler(async (req, res) => {
+  if (!env.captcha.enabled) {
+    return res.json({ enabled: false, captchaToken: null, captchaImage: null, expiresIn: 0 });
+  }
+  return res.json({ enabled: true, ...createCaptchaChallenge() });
+});
 
 /**
  * Endpoint de inicio de sesión (Login).

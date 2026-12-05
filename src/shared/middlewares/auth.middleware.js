@@ -151,6 +151,7 @@ export const verifyToken = async (req, res, next) => {
 // Rutas que no requieren sesión. Todo lo demás pasa por verifyToken.
 /** Lista de rutas públicas exentas de autenticación (método HTTP y patrón RegExp) */
 const PUBLIC = [
+  ['GET', /^\/auth\/captcha\/?$/],
   ['POST', /^\/auth\/login\/?$/],
   ['GET', /^\/api\/health\/?$/],
 ];

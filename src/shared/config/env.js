@@ -64,6 +64,9 @@ const list = (value) =>
 /** Clave secreta para la firma y verificación de tokens JWT */
 const jwtSecret = process.env.JWT_SECRET || '';
 
+/** Clave secreta opcional exclusiva para la firma de desafíos CAPTCHA */
+const captchaSecret = process.env.CAPTCHA_SECRET || '';
+
 // Solo el servidor HTTP necesita la clave de firma; los scripts de base de datos no.
 /**
  * Valida que las variables de entorno exclusivas y críticas para el servidor HTTP estén correctamente configuradas.
@@ -73,6 +76,9 @@ export const assertServerEnv = () => {
   if (!jwtSecret) fail('Falta la variable de entorno JWT_SECRET.');
   if (jwtSecret.length < 32) {
     fail('JWT_SECRET es demasiado corto: usá al menos 32 caracteres aleatorios (por ejemplo: node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))").');
+  }
+  if (captchaSecret && captchaSecret.length < 32) {
+    fail('CAPTCHA_SECRET es demasiado corto: usá al menos 32 caracteres aleatorios.');
   }
 };
 
@@ -147,4 +153,15 @@ export const env = {
   // Para que el rate limit vea la IP real detrás del proxy de Hostinger.
   /** Configuración de confianza en proxies inversos (ej. Hostinger/Nginx) para determinar la IP del cliente */
   trustProxy: process.env.TRUST_PROXY ?? (isProd ? '1' : 'false'),
+  /** Configuración de verificación CAPTCHA para protección del inicio de sesión */
+  captcha: {
+    /** Activa o desactiva la verificación CAPTCHA en /auth/login (activo por defecto) */
+    enabled: bool('CAPTCHA_ENABLED', true),
+    /** Secreto HMAC opcional dedicado a CAPTCHA (si no se define, se deriva de JWT_SECRET) */
+    secret: captchaSecret,
+    /** Tiempo de vida de cada desafío CAPTCHA en segundos */
+    ttlSeconds: Math.max(30, Number(process.env.CAPTCHA_TTL_SECONDS) || 180),
+    /** Cantidad de caracteres del desafío CAPTCHA */
+    length: Math.min(8, Math.max(4, Number(process.env.CAPTCHA_LENGTH) || 5)),
+  },
 };
