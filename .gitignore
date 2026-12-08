@@ -27,8 +27,8 @@ dist-ssr
 *.env
 **/env*
 
-# Plantilla de variables de entorno (solo uso local)
-.env.example
+# La plantilla de variables de entorno (sin secretos) sí se sube
+!.env.example
 
 # Respaldos e informes de base de datos (tienen datos reales o detalles internos)
 backups/

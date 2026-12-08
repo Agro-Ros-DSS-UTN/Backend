@@ -31,8 +31,9 @@ Optimizar la operativa comercial de la empresa mediante:
 - **Gestión de usuarios**: registro, login y permisos diferenciados por rol (JWT).
 - **Objetivos y hoja de ruta**: la administración define metas semanales (clientes a visitar, productos a ofrecer, promociones vigentes) y arma rutas para cada vendedor.
 - **Registro de actividades**: formulario de carga de visitas/llamadas, con adjuntos (fotos, documentos, audios) y generación automática de tareas de seguimiento.
-- **Seguimiento comercial (pipeline)**: cada relación comercial se rastrea como una oportunidad, con su propio estado (Prospecto → Lead → Negociación → Activo/Perdido), volumen potencial y facturado.
+- **Seguimiento comercial (pipeline)**: cada relación comercial se rastrea como una oportunidad, con su propio estado (Prospecto → Contactado → Cotizado → Ganada / Perdida), volumen potencial y facturado.
 - **Panel de administración**: visualización del progreso del equipo, reportes semanales/mensuales y alertas (clientes sin contacto, oportunidades estancadas).
+- **Órdenes de servicio**: fumigaciones con técnicos asignados, productos aplicados y evaluación; tablero de servicios por empresa.
 
 ## Arquitectura y stack tecnológico
 
@@ -121,18 +122,17 @@ src/
 
 Entidades principales del sistema:
 
-- **Usuario** (superclase) → `Administrador`, `Vendedor`
-- **Cliente** (contacto de una empresa) y **EmpresaCliente** (cuenta comercial: CUIT, superficie, tipo de empresa)
-- **Oportunidad**: negociación puntual entre un vendedor y una empresa cliente, con su propio estado y volumen de venta
-- **FormularioActividad**: registro de cada visita/llamada realizada, con adjuntos
-- **Objetivo**: meta semanal asignada por la administración a un vendedor
-- **HojaRuta** y **Tarea**: creadas por la administración y asignadas a un vendedor
-- **Servicio, LineaProd, Cultivo, TipoProd**: catálogos comerciales y agronómicos
-- **Localidad / Provincia**: ubicación geográfica de las empresas cliente
-- **Promocion**: promociones vigentes sobre líneas de producto
-- **Nota**: comunicación interna entre administradores (pedidos y despachos)
+- **Usuario** (`User`, rol administrador o vendedor) con su zona de trabajo (`UserLocality`)
+- **Empresa** (`Company`: CUIT, tipo, superficie, jerarquía madre → región → subsede) y **Contacto** (`Contact`)
+- **Oportunidad** (`Opportunity`): negociación entre un vendedor y una empresa, con estado y productos/servicios ofrecidos
+- **Actividad** (`Activity`): cada visita, llamada o mensaje, con adjuntos (`Attachment`)
+- **Tarea** (`Task`), **Objetivo** (`Objective`) y **Hoja de ruta** con paradas (`Roadmap`, `RoadmapStop`)
+- **Catálogo**: líneas de producto (`ProductLine`) e ítems producto/servicio (`CatalogItem`); **Cultivo** (`Crop`)
+- **Promoción** (`Promotion`), **Nota interna** (`InternalNote`) y **Notificación** (`Notification`)
+- **Empleado** (`Employee`) y **Orden de servicio** (`ServiceOrder`) con productos aplicados y evaluación
+- **Provincia / Localidad**: ubicación de las empresas
 
-El modelo completo, con atributos y multiplicidades, se documenta por separado como parte del análisis de diseño del proyecto.
+El modelo completo, con atributos y multiplicidades, está en el repositorio [Proposal](https://github.com/Agro-Ros-DSS-UTN/Proposal) (`MD-DSW.drawio.png`).
 
 ## Metodología de trabajo
 
@@ -152,13 +152,72 @@ El proyecto sigue un enfoque en **cascada**, con documentación formal versionad
 | 54162 | Oertlin Merini, María Victoria |
 | 54400 | Fernández González, Manuel |
 
-## Instalación y uso
+## Instalación y ejecución
 
-_Próximamente._
+**Requisitos:** Node.js 22 o superior, npm y un servidor MySQL 8 / MariaDB 11 (local o en la nube).
+
+1. Clonar e instalar las dependencias:
+   ```bash
+   git clone https://github.com/Agro-Ros-DSS-UTN/Backend.git
+   cd Backend
+   npm install
+   ```
+2. Crear una base **vacía** en MySQL/MariaDB, por ejemplo `crm_test`:
+   ```sql
+   CREATE DATABASE crm_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   ```
+3. Copiar `.env.example` como `.env` y completar `DB_HOST`, `DB_PORT`, `DB_NAME=crm_test`, `DB_USER`, `DB_PASS`,
+   `DB_SSL=false` (base local) y un `JWT_SECRET` de 32 caracteres o más.
+4. Crear las tablas y los datos de prueba (solo funciona con bases cuyo nombre termina en `_test` o `_ci`):
+   ```bash
+   node test/setup-db.mjs
+   ```
+   Crea 3 usuarios con la clave `Prueba#2026`: `admin1` (administrador), `vend1` y `vend2` (vendedores),
+   10 empresas y 5 contactos.
+5. Levantar la API:
+   ```bash
+   npm run dev      # ambiente de desarrollo, http://localhost:3000
+   npm start        # ambiente de producción (NODE_ENV=production)
+   ```
+   `GET http://localhost:3000/api/health` responde `{ "status": "ok" }` si la API y la base funcionan.
+6. Levantar el frontend (repositorio [Frontend](https://github.com/Agro-Ros-DSS-UTN/Frontend)) con `VITE_API_URL=http://localhost:3000`.
+
+### Ambientes
+
+| Ambiente | Cómo se activa | Base de datos |
+|---|---|---|
+| Desarrollo | `npm run dev` con `NODE_ENV=development` en `.env` | Local o de desarrollo |
+| Prueba | `npm test` en la PC o en GitHub Actions (`.github/workflows/ci.yml`) | Vacía, nombre terminado en `_test` / `_ci` |
+| Producción | `npm start` (`NODE_ENV=production`) en Hostinger | MariaDB de producción (variables cargadas en el panel del hosting) |
+
+## Tests
+
+```bash
+npm test
+```
+
+Ejecuta `test/setup-db.mjs` (recrea las tablas de la base de prueba) y después todos los `test/*.test.mjs` con el
+runner nativo de Node (`node --test`). Se ejecutan también en cada push y pull request (GitHub Actions, con una
+MariaDB temporal).
+
+| Archivo | Tipo | Qué prueba |
+|---|---|---|
+| `test/api.test.mjs` | Integración | Levanta el servidor real y prueba 10 flujos: listados, permisos admin/vendedor, oportunidades ajenas, zona del vendedor, costo del catálogo, archivos, búsqueda, sesión y límite de intentos |
+| `test/captcha.test.mjs` | Unitario + HTTP | Genera y verifica el captcha del login (token firmado, un solo uso) |
+| `test/roles.test.mjs` | Unitario | Niveles de acceso: `normalizeRole`, `requireAdmin`, `requireRole` y el rol dentro del token |
+| `test/validation.test.mjs` | Unitario | Validación de datos: CUIT, fechas, campos obligatorios, números, listas de valores y textos |
+
+Los tests unitarios no necesitan base: se pueden correr solos con `node --test test/roles.test.mjs test/validation.test.mjs test/captcha.test.mjs`.
 
 ## Documentación
 
-La especificación funcional completa y las minutas de reunión se encuentran en la carpeta de documentación del proyecto.
+- **API:** [API.md](API.md): endpoints, permisos por rol, formato de errores y ejemplos de los casos de uso.
+- **Propuesta, casos de uso (CUU01, CUU02, CUU06), minuta y modelo de dominio:** repositorio [Proposal](https://github.com/Agro-Ros-DSS-UTN/Proposal).
+
+## Deploy
+
+- **Aplicación:** https://portal.agroquimicarosario.com (Hostinger publica automáticamente la rama `main` de cada repositorio).
+- **Credenciales de prueba y contacto:** se envían con el formulario de entrega de la cátedra (no se publican en el repositorio).
 
 ---
 
