@@ -243,8 +243,8 @@ const createFollowUpTask = async ({ currentUserId }, activity, companyId, t, tra
 };
 
 /**
- * Carga una actividad por su ID y valida los permisos de acceso del usuario actual.
- * Lanza 404 si no existe o 403 si un usuario no administrador intenta acceder a la actividad de otro.
+ * Carga una actividad por su ID para modificarla y valida que el usuario actual pueda hacerlo (P-3).
+ * Lanza 404 si no existe o 403 si un vendedor intenta editar o eliminar la actividad de otro.
  *
  * @param {Object} auth - Contexto de autenticación { admin, currentUserId }.
  * @param {number|string} id - ID de la actividad.
@@ -253,21 +253,21 @@ const createFollowUpTask = async ({ currentUserId }, activity, companyId, t, tra
 const load = async ({ admin, currentUserId }, id) => {
   const a = await activityRepository.findByIdFull(id);
   if (!a) throw notFound('Actividad');
-  if (!admin && a.userId !== currentUserId) throw forbidden('Solo podés ver y editar tus propias actividades');
+  if (!admin && a.userId !== currentUserId) throw forbidden('Solo podés editar o eliminar tus propias actividades');
   return a;
 };
 
 /**
  * Lista las actividades aplicando filtros de búsqueda y paginación.
- * Restringe los resultados a las actividades propias si el usuario no es administrador.
+ * Todos los usuarios (administradores y vendedores) ven las actividades de todo el equipo;
+ * editar y eliminar sigue limitado al autor o a la administración (ver `load`).
  *
  * @param {Object} query - Parámetros de consulta (filtros, fechas, paginación).
- * @param {Object} auth - Contexto de autorización { admin, currentUserId }.
  * @returns {Promise<Array<Object>>} Lista de actividades serializadas.
  */
-export const listActivities = async (query = {}, { admin, currentUserId }) => {
-  // Los usuarios no administradores solo consultan sus propias actividades
-  const userId = !admin ? currentUserId : (query.userId ? String(query.userId) : undefined);
+export const listActivities = async (query = {}) => {
+  // Filtro opcional por vendedor (?userId=); sin él se listan las de todos
+  const userId = query.userId ? String(query.userId) : undefined;
   const opportunityId = query.opportunityId ? toInt(query.opportunityId) : undefined;
   const serviceOrderId = query.serviceOrderId ? toInt(query.serviceOrderId) : undefined;
   const companyId = query.companyId ? toInt(query.companyId) : undefined;
@@ -292,12 +292,15 @@ export const listActivities = async (query = {}, { admin, currentUserId }) => {
 };
 
 /**
- * Recupera una actividad específica por su ID previa validación de permisos de acceso.
+ * Recupera una actividad específica por su ID. La lectura está abierta a todo el equipo.
  * @param {number|string} id - Identificador de la actividad.
- * @param {Object} auth - Contexto de autorización.
  * @returns {Promise<Object>} Actividad serializada.
  */
-export const getActivity = async (id, auth) => serializeActivity(await load(auth, id));
+export const getActivity = async (id) => {
+  const a = await activityRepository.findByIdFull(id);
+  if (!a) throw notFound('Actividad');
+  return serializeActivity(a);
+};
 
 // CUU01 — Registrar una actividad. Todo en una transacción: oportunidad (si se
 // crea en línea), actividad, adjuntos y tarea de seguimiento.
@@ -466,18 +469,16 @@ export const removeActivity = async (id, auth) => {
   return { message: 'Actividad eliminada', id: a.id };
 };
 
-// Contenido de un adjunto (data URL). Lo ve el autor de la actividad o la administración.
+// Contenido de un adjunto (data URL). Como las actividades son visibles para todo el equipo,
+// sus adjuntos también: cualquier usuario autenticado puede verlos.
 /**
  * Recupera los metadatos y el contenido binario (base64) de un archivo adjunto.
- * Valida que el solicitante sea el autor de la actividad o un administrador.
  *
  * @param {number|string} id - ID del adjunto.
- * @param {Object} auth - Contexto de autorización { admin, currentUserId }.
  * @returns {Promise<Object>} Datos del adjunto incluyendo su contenido completo.
  */
-export const getActivityAttachment = async (id, { admin, currentUserId }) => {
+export const getActivityAttachment = async (id) => {
   const adj = await activityRepository.findAttachmentWithContent(id);
   if (!adj) throw notFound('Adjunto');
-  if (!admin && adj.activity?.userId !== currentUserId) throw forbidden('No podés ver este adjunto');
   return { id: adj.id, type: adj.type, mimeType: adj.mimeType, fileName: adj.fileName, content: adj.content };
 };

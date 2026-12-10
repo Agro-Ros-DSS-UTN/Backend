@@ -15,8 +15,8 @@ export { serializeActivity } from './activity.service.js';
 
 /**
  * Obtiene la lista de actividades aplicando filtros de búsqueda y paginación.
- * Los usuarios no administradores solo ven sus propias actividades, mientras que los administradores
- * pueden consultar las de cualquier vendedor o aplicar filtros globales.
+ * Todos los usuarios ven las actividades del equipo; se puede además
+ * filtrar por vendedor. Editar y eliminar sigue limitado al autor o a la administración.
  * @route GET /activities
  */
 export const list = asyncHandler(async (req, res) => {
