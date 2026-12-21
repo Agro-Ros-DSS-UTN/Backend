@@ -54,9 +54,11 @@ app.use(compression({
   filter: (req, res) => !req.path.startsWith('/auth/') && compression.filter(req, res),
 }));
 
-// Los dos lectores de JSON se crean una sola vez: 10 MB para las rutas con archivos
-// (fotos, audios, firmas) y el límite general para el resto.
-const jsonUpload = express.json({ limit: '10mb' });
+// Los dos lectores de JSON se crean una sola vez: 16 MB para las rutas con archivos
+// (fotos, audios, firmas) y el límite general para el resto. 16 MB alcanza para una
+// nota de voz de 6 MB + una foto de 5 MB, que en base64 pesan ~14,7 MB (con 10 MB
+// esa combinación respondía 413 y la actividad no se guardaba).
+const jsonUpload = express.json({ limit: '16mb' });
 const jsonDefault = express.json({ limit: env.bodyLimit });
 
 // Middleware para aplicar el parser de JSON adecuado según la ruta (archivos pesados vs solicitudes estándar)
