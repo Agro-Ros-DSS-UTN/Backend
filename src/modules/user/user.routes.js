@@ -11,8 +11,7 @@
 // agregan los permisos por rol. Las reglas de propiedad están en el service.
 import { Router } from 'express';
 import { requireAdmin } from '../../shared/middlewares/auth.middleware.js';
-import { verifyCaptcha } from '../../shared/middlewares/captcha.middleware.js';
-import { captchaLimiter, loginLimiterByIp, loginLimiterByUser, loginLimiterByUserIp, noCache } from '../../shared/middlewares/security.middleware.js';
+import { loginLimiterByIp, loginLimiterByUser, loginLimiterByUserIp } from '../../shared/middlewares/security.middleware.js';
 import * as users from './user.controller.js';
 
 const router = Router();
@@ -22,11 +21,8 @@ const admin = requireAdmin;
 
 // ── Rutas de Autenticación ──
 
-// Generación de desafío CAPTCHA de un solo uso para el formulario de login
-router.get('/auth/captcha', noCache, captchaLimiter, users.captcha);
-
-// Inicio de sesión: protegido por límite de IP, verificación CAPTCHA y limitadores por usuario/IP
-router.post('/auth/login', loginLimiterByIp, verifyCaptcha, loginLimiterByUserIp, loginLimiterByUser, users.login);
+// Inicio de sesión: protegido por límite de IP y limitadores por usuario/IP
+router.post('/auth/login', loginLimiterByIp, loginLimiterByUserIp, loginLimiterByUser, users.login);
 
 // Obtiene los datos del usuario autenticado en la sesión actual
 router.get('/auth/me', users.me);

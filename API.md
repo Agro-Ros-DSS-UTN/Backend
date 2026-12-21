@@ -20,12 +20,11 @@ API REST del backend (Node.js + Express 5). El frontend la consume con `axios` (
 
 ## Autenticación y niveles de acceso
 
-1. `GET /auth/captcha` → `{ enabled, captchaToken, captchaImage, expiresIn }` (imagen SVG en base64).
-2. `POST /auth/login` con `{ idUser, password, rememberMe?, captchaToken, captchaAnswer }` → `{ token, user }`.
-3. En el resto de los pedidos: encabezado `Authorization: Bearer <token>`.
+1. `POST /auth/login` con `{ idUser, password, rememberMe? }` → `{ token, user }`.
+2. En el resto de los pedidos: encabezado `Authorization: Bearer <token>`.
 
 El token (JWT HS256) guarda `sub` (usuario), `role` (`admin` o `vendedor`), `tv` (versión del token) y dura 8 h
-(o 3 días con `rememberMe`). Todas las rutas exigen token salvo las **públicas**: `GET /auth/captcha`,
+(o 3 días con `rememberMe`). Todas las rutas exigen token salvo las **públicas**:
 `POST /auth/login`, `GET /api/health` y `GET /`.
 
 - **Admin** (`role: administrador`): todo.
@@ -38,7 +37,6 @@ El token (JWT HS256) guarda `sub` (usuario), `role` (`admin` o `vendedor`), `tv`
 ### Sesión y usuarios
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| GET | `/auth/captcha` | Público | Nuevo desafío captcha |
 | POST | `/auth/login` | Público | Inicia sesión. Con límite de intentos por IP y por usuario |
 | GET | `/auth/me` | T | Usuario de la sesión |
 | POST | `/auth/change-password` | T | `{ currentPassword, newPassword }` |

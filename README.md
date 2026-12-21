@@ -203,11 +203,10 @@ MariaDB temporal).
 | Archivo | Tipo | Qué prueba |
 |---|---|---|
 | `test/api.test.mjs` | Integración | Levanta el servidor real y prueba 10 flujos: listados, permisos admin/vendedor, oportunidades ajenas, zona del vendedor, costo del catálogo, archivos, búsqueda, sesión y límite de intentos |
-| `test/captcha.test.mjs` | Unitario + HTTP | Genera y verifica el captcha del login (token firmado, un solo uso) |
 | `test/roles.test.mjs` | Unitario | Niveles de acceso: `normalizeRole`, `requireAdmin`, `requireRole` y el rol dentro del token |
 | `test/validation.test.mjs` | Unitario | Validación de datos: CUIT, fechas, campos obligatorios, números, listas de valores y textos |
 
-Los tests unitarios no necesitan base: se pueden correr solos con `node --test test/roles.test.mjs test/validation.test.mjs test/captcha.test.mjs`.
+Los tests unitarios no necesitan base: se pueden correr solos con `node --test test/roles.test.mjs test/validation.test.mjs`.
 
 ## Documentación
 
