@@ -2,7 +2,8 @@
  * @file activity.entity.js
  * @description Definición del modelo Sequelize para la entidad 'Activity' (Actividad).
  * Representa un hecho o interacción pasada llevada a cabo por un usuario (vendedor o técnico),
- * tal como visitas a campo, llamadas telefónicas, mensajes de WhatsApp, correos electrónicos o reuniones.
+ * tal como visitas presenciales, llamadas telefónicas, mensajes de WhatsApp, correos electrónicos,
+ * ensayos a campo o reuniones comerciales.
  * Cada actividad se vincula a una Oportunidad comercial o a una Orden de Servicio técnico (excluyentes entre sí),
  * y puede asociarse a una parada de hoja de ruta (RoadmapStop).
  */
@@ -12,8 +13,10 @@ import sequelize from '../../shared/config/database.js';
 
 /**
  * Tipos de contacto permitidos para el registro de una actividad.
+ * 'visita' se muestra como "Visita presencial"; 'ensayo' es un ensayo a campo.
+ * La columna es VARCHAR(20) y el catálogo se valida acá: sumar un tipo no requiere migración.
  */
-export const ACTIVITY_CONTACT_TYPES = ['visita', 'llamada', 'whatsapp', 'email', 'reunion'];
+export const ACTIVITY_CONTACT_TYPES = ['visita', 'llamada', 'whatsapp', 'email', 'ensayo', 'reunion'];
 
 // Actividad: algo que ya pasó. Pertenece a una Oportunidad o a una OrdenServicio
 // (visita técnica), nunca a las dos; la regla se valida en el servicio.

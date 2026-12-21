@@ -145,7 +145,7 @@ Authorization: Bearer <token>
   "clientUuid": "6f1c…",            // evita duplicados si se reenvía sin conexión
   "companyId": 12,
   "opportunityId": 40,               // o "newOpportunity": { "title": "Fumigación silos" }
-  "contactType": "visita",           // visita | llamada | whatsapp | email | reunion
+  "contactType": "visita",           // visita (presencial) | llamada | whatsapp | email | ensayo (a campo) | reunion
   "occurredAt": "2026-12-08T13:00:00Z",
   "description": "Recorrida de silos, se pidió cotización",
   "opportunityStatus": "Cotizado",   // opcional

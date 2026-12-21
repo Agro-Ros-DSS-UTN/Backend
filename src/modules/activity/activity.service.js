@@ -23,7 +23,7 @@ import { createOpportunityInTransaction } from '../opportunity/opportunity.servi
 import { createNotification } from '../notification/notification.service.js';
 
 // Mapa de conversión para compatibilidad con versiones anteriores de la API y tipos en español con mayúsculas/tildes
-const V1_TYPE = { Visita: 'visita', Llamada: 'llamada', WhatsApp: 'whatsapp', Whatsapp: 'whatsapp', Email: 'email', Correo: 'email', 'Reunión': 'reunion', Reunion: 'reunion' };
+const V1_TYPE = { Visita: 'visita', 'Visita presencial': 'visita', Llamada: 'llamada', WhatsApp: 'whatsapp', Whatsapp: 'whatsapp', Email: 'email', Correo: 'email', Ensayo: 'ensayo', 'Ensayo a campo': 'ensayo', 'Reunión': 'reunion', Reunion: 'reunion' };
 
 /**
  * Normaliza el tipo de contacto a un valor estándar en minúsculas y sin acentos.
@@ -201,7 +201,7 @@ const taskContact = async (t, companyId, defaultContact, transaction) => {
 
 /**
  * Crea una tarea de seguimiento derivada de una actividad dentro de una transacción.
- * Valida los datos requeridos (título, fecha de vencimiento), registra la tarea y asigna los usuarios correspondientes.
+ * Valida los datos requeridos (título; la fecha de vencimiento es opcional), registra la tarea y asigna los usuarios correspondientes.
  *
  * @param {Object} auth - Contexto del usuario creador { currentUserId }.
  * @param {Activity} activity - Instancia de la actividad padre.
@@ -215,8 +215,9 @@ const createFollowUpTask = async ({ currentUserId }, activity, companyId, t, tra
   const title = text(t.title ?? t.description, 'task.title', 200);
   const notes = text(t.notes, 'task.notes', 5000);
   if (!title) throw badRequest('Indicá qué hay que hacer en la tarea de seguimiento', { 'task.title': 'required' });
-  const dueDate = parseDate(t.dueDate, 'task.dueDate');
-  if (!dueDate) throw badRequest('Indicá la fecha de la tarea de seguimiento', { 'task.dueDate': 'required' });
+  // La fecha límite es opcional: la actividad registra lo que ya pasó y el seguimiento
+  // puede quedar sin fecha (la tarea se carga igual y se fecha después si hace falta).
+  const dueDate = parseDate(t.dueDate, 'task.dueDate') ?? null;
   // Inserción del registro principal de la tarea
   const task = await activityRepository.createTask({
     title,
