@@ -39,6 +39,9 @@ import { Activity } from '../../modules/activity/activity.entity.js';
 import { Attachment } from '../../modules/activity/attachment.entity.js';
 import { Task } from '../../modules/task/task.entity.js';
 import { TaskAssignee } from '../../modules/task/taskAssignee.entity.js';
+import { TaskReminder } from '../../modules/task/taskReminder.entity.js';
+import { CalendarEventDeletion } from '../../modules/task/calendarEventDeletion.entity.js';
+import { GoogleAccount } from '../../modules/google-account/googleAccount.entity.js';
 import { Roadmap } from '../../modules/roadmap/roadmap.entity.js';
 import { RoadmapStop } from '../../modules/roadmap/roadmapStop.entity.js';
 import { Objective } from '../../modules/objective/objective.entity.js';
@@ -141,6 +144,13 @@ TaskAssignee.belongsTo(Task, { foreignKey: 'taskId', as: 'task', ...nc });
 TaskAssignee.belongsTo(User, { foreignKey: 'userId', as: 'user', ...nc });
 User.hasMany(TaskAssignee, { foreignKey: 'userId', as: 'assignments', ...nc });
 
+// Cola de mails de tareas y conexión de cada usuario con su Google Calendar
+Task.hasMany(TaskReminder, { foreignKey: 'taskId', as: 'reminders', ...nc });
+TaskReminder.belongsTo(Task, { foreignKey: 'taskId', as: 'task', ...nc });
+TaskReminder.belongsTo(User, { foreignKey: 'userId', as: 'user', ...nc });
+User.hasOne(GoogleAccount, { foreignKey: 'userId', as: 'googleAccount', ...nc });
+GoogleAccount.belongsTo(User, { foreignKey: 'userId', as: 'user', ...nc });
+
 // ── Planificación ──
 // Hojas de ruta / Itinerarios de visitas de vendedores
 Roadmap.belongsTo(User, { foreignKey: 'userId', as: 'assigned', ...nc });
@@ -222,6 +232,7 @@ export {
   Company, Crop, CompanyCrop, Contact, ContactPhone,
   ProductLine, CatalogItem,
   Opportunity, OpportunityItem, Activity, Attachment, Task, TaskAssignee,
+  TaskReminder, CalendarEventDeletion, GoogleAccount,
   Roadmap, RoadmapStop, Objective, ObjectiveCompany, ObjectiveItem, ObjectivePromotion,
   Promotion, PromotionItem, InternalNote, Notification,
   Employee, ServiceOrder, ServiceOrderEmployee, AppliedProduct, ServiceEvaluation,

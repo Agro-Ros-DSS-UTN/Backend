@@ -47,8 +47,8 @@ export const get = asyncHandler(async (req, res) => {
  * Responde con código de estado HTTP 201 Created.
  */
 export const create = asyncHandler(async (req, res) => {
-  const data = await taskService.createTask(req.body, authOf(req));
-  res.status(201).json({ message: 'Tarea creada', data });
+  const { data, sync } = await taskService.createTask(req.body, authOf(req));
+  res.status(201).json({ message: 'Tarea creada', data, sync });
 });
 
 /**
@@ -56,8 +56,8 @@ export const create = asyncHandler(async (req, res) => {
  * Modifica los datos principales y la lista de asignados de una tarea existente.
  */
 export const update = asyncHandler(async (req, res) => {
-  const data = await taskService.updateTask(idParam(req), req.body, authOf(req));
-  res.json({ message: 'Tarea actualizada', data });
+  const { data, sync } = await taskService.updateTask(idParam(req), req.body, authOf(req));
+  res.json({ message: 'Tarea actualizada', data, sync });
 });
 
 /**

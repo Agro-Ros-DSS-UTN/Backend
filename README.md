@@ -234,7 +234,25 @@ Los tests unitarios no necesitan base: se pueden correr solos con `node --test t
 | `JWT_EXPIRES_IN` / `JWT_LONG_EXPIRES_IN` | no (`8h` / `3d`) | Duración de la sesión normal y de "mantener sesión" |
 | `DB_AUTO_MIGRATE` | no (`false`) | Aplicar migraciones al arrancar. En producción, dejar apagado |
 | `TRUST_PROXY` | no | Saltos de proxy (Hostinger: `1`) para ver la IP real en el límite de intentos |
-| `SMTP_*`, `GOOGLE_*` | no | Recordatorios por mail y Google Calendar |
+| `TASK_INTEGRATIONS_ENABLED` | no (`false`) | Envía los mails de tareas y sincroniza Google Calendar. `true` solo en producción |
+| `TASK_ASSIGNED_EMAIL` | no (`true`) | Mail a la persona cuando le asignan una tarea |
+| `APP_URL` | no | Dirección pública del CRM, para los links de los mails (si falta, la primera de `FRONTEND_URL`) |
+| `CRON_SECRET` | para el cron | Clave del encabezado `X-Cron-Key`, mínimo 32 caracteres. Sin ella el endpoint responde 404 |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | no | Casilla que envía los mails |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_TOKEN_KEY` | no | Google Calendar de cada usuario (OAuth2) |
+
+### Recordatorios de tareas y Google Calendar
+
+- Al guardar una tarea se programa una fila por persona y por aviso en `task_reminders`. Un barrido cada 5 minutos envía lo
+  que corresponde. Si SMTP falla, reintenta hasta 5 veces; si la persona no tiene email, le avisa dentro del CRM.
+- El barrido lo dispara el **cron de Hostinger**, porque Hostinger apaga la app cuando pasa un tiempo sin visitas:
+  `curl -fsS -m 120 -X POST -H "X-Cron-Key: CLAVE" https://URL-DEL-API/api/jobs/task-reminders`, con `*/5 * * * *`.
+  `node-cron` hace lo mismo mientras la app está despierta; pueden coincidir sin duplicar mails.
+- Cada usuario conecta su cuenta en **Mi perfil → Google Calendar**. El CRM crea ahí el calendario «Tareas CRM» y lleva solo
+  las tareas asignadas a esa persona. Pide el permiso `calendar.app.created`, que no alcanza a la agenda personal. El
+  permiso se guarda cifrado con `GOOGLE_TOKEN_KEY`.
+- En Google Cloud: habilitar Google Calendar API, pantalla de consentimiento externa **en producción** (en prueba, el permiso
+  vence a los 7 días) y un ID de cliente OAuth de aplicación web con la misma dirección de `GOOGLE_OAUTH_REDIRECT_URI`.
 | `REHEARSAL_DB_NAME`, `REHEARSAL_DB_USER`, `REHEARSAL_DB_PASS` | no | Base de ensayo para `db:rehearse` y `dev:rehearsal` (solo en tu PC; antes `ENSAYO_DB_*`) |
 
 ### Comandos

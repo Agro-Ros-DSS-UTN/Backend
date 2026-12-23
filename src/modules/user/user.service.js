@@ -63,6 +63,7 @@ export const serializeUser = (u) => {
     idUser: j.idUser,
     fullName: j.fullName,
     email: j.email ?? null,
+    hasEmail: Boolean(j.email),
     phone: j.phone ?? null,
     role: j.role,
     accountStatus: j.accountStatus,
@@ -215,7 +216,8 @@ export const listUsers = async ({ admin }) => {
   // El vendedor necesita la lista para asignar tareas: solo ve datos mínimos de usuarios activos.
   if (!admin) {
     const users = await userRepository.findAllActiveMinimal();
-    return users.map(serializeUser);
+    // Sabe si la persona tiene email (para avisar que no va a recibir recordatorios), no cuál es.
+    return users.map((u) => ({ ...serializeUser(u), email: null }));
   }
   const users = await userRepository.findAllWithZone();
   return users.map(serializeUser);

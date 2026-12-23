@@ -31,6 +31,7 @@ import catalogItemRoutes from '../../modules/catalog-item/catalogItem.routes.js'
 import opportunityRoutes from '../../modules/opportunity/opportunity.routes.js';
 import activityRoutes from '../../modules/activity/activity.routes.js';
 import taskRoutes from '../../modules/task/task.routes.js';
+import googleAccountRoutes from '../../modules/google-account/googleAccount.routes.js';
 import roadmapRoutes from '../../modules/roadmap/roadmap.routes.js';
 import objectiveRoutes from '../../modules/objective/objective.routes.js';
 import promotionRoutes from '../../modules/promotion/promotion.routes.js';
@@ -66,6 +67,7 @@ router.use(catalogItemRoutes);
 router.use(opportunityRoutes);
 router.use(activityRoutes);
 router.use(taskRoutes);
+router.use(googleAccountRoutes);
 
 // Planificación operativa y metas comerciales
 router.use(roadmapRoutes);

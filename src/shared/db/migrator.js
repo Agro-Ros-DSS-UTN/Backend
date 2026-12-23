@@ -46,7 +46,7 @@ const LEGACY_FILES = {
 // arrancar contra una base vieja, el servidor exige que esté aplicada la última
 // migración que conoce el código. Al agregar una migración, actualizar este nombre.
 /** Nombre de la última migración obligatoria requerida por el código del backend */
-export const LATEST_MIGRATION = '0013_evaluation_number.js';
+export const LATEST_MIGRATION = '0014_task_reminders.js';
 
 /**
  * Lee los archivos de migración existentes en el directorio local,
