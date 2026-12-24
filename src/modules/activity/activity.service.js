@@ -21,6 +21,9 @@ import { badRequest, forbidden, notFound, toInt } from '../../shared/utils/http.
 import { dataUrl, number, parseDate, parseDateTime, text, oneOf } from '../../shared/utils/validation.js';
 import { createOpportunityInTransaction } from '../opportunity/opportunity.service.js';
 import { createNotification } from '../notification/notification.service.js';
+import { planTask } from '../task/task.service.js';
+import { runInBackground, syncTask } from '../task/taskCalendar.service.js';
+import { runReminderSweep } from '../task/taskReminder.service.js';
 
 // Mapa de conversión para compatibilidad con versiones anteriores de la API y tipos en español con mayúsculas/tildes
 const V1_TYPE = { Visita: 'visita', 'Visita presencial': 'visita', Llamada: 'llamada', WhatsApp: 'whatsapp', Whatsapp: 'whatsapp', Email: 'email', Correo: 'email', Ensayo: 'ensayo', 'Ensayo a campo': 'ensayo', 'Reunión': 'reunion', Reunion: 'reunion' };
@@ -240,6 +243,8 @@ const createFollowUpTask = async ({ currentUserId }, activity, companyId, t, tra
   }
   // Asocia los usuarios a la tarea en la tabla intermedia
   await activityRepository.bulkCreateTaskAssignees(assignees.map((userId) => ({ taskId: task.id, userId })), transaction);
+  // Mismo circuito que una tarea común: recordatorio por defecto, mail de asignación y calendario
+  await planTask(task, transaction, { assigned: assignees.filter((id) => id !== currentUserId) });
   return { task, assignees };
 };
 
@@ -405,6 +410,12 @@ export const createActivity = async (body = {}, { admin, currentUserId }) => {
     for (const u of t.assignees.filter((x) => x !== currentUserId)) {
       await createNotification(u, 'tarea_asignada', `Nueva tarea: ${t.task.title}`, 'tarea', t.task.id);
     }
+  }
+
+  // Mails y calendario van en segundo plano: no demoran el registro de la actividad
+  if (result.tasks.length) {
+    runInBackground(runReminderSweep);
+    for (const t of result.tasks) runInBackground(() => syncTask(t.task.id));
   }
 
   // Carga y serializa la actividad final con todas sus relaciones creadas

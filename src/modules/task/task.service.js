@@ -3,17 +3,17 @@
  * @description Servicio de lógica de negocio para la gestión de tareas (Tasks).
  * Contiene las operaciones para listar, consultar, crear, modificar, finalizar,
  * cambiar de estado y eliminar tareas. Gestiona además la asignación múltiple de usuarios,
- * la sincronización con Google Calendar, el envío de notificaciones internas del sistema
- * y el barrido periódico de recordatorios de vencimiento por correo electrónico (48h y 24h).
+ * y las notificaciones internas del sistema. Los recordatorios por mail están en
+ * taskReminder.service.js y los eventos de Google Calendar en taskCalendar.service.js.
  */
 
 import { TASK_TYPES, LEVELS, TASK_STATUSES } from './task.entity.js';
 import * as taskRepository from './task.repository.js';
-import * as googleCalendarRepository from '../../shared/repositories/googleCalendar.repository.js';
-import * as mailRepository from '../../shared/repositories/mail.repository.js';
 import { badRequest, forbidden, notFound, toInt } from '../../shared/utils/http.js';
 import { parseDate, required, text, oneOf } from '../../shared/utils/validation.js';
 import { createNotification } from '../notification/notification.service.js';
+import { markTaskPending, queueEventDeletions, runCalendarSweep, runInBackground, syncTask } from './taskCalendar.service.js';
+import { offsetsOf, parseOffsets, runReminderSweep, scheduleReminders } from './taskReminder.service.js';
 
 // Diccionario de compatibilidad con versiones anteriores (v1): mapea estados en minúsculas
 // o variantes a los nombres canónicos definidos en el modelo.
@@ -25,6 +25,10 @@ const V1_STATUS = { pendiente: 'Pendiente', 'en progreso': 'Pendiente', finaliza
  * @returns {string} Estado normalizado o el valor original si no existe mapeo.
  */
 const normalizeStatus = (e) => (e ? V1_STATUS[String(e).toLowerCase()] || e : e);
+
+/** Resume los eventos de los asignados: alcanza con uno en error o pendiente para mostrarlo. */
+const calendarStatusOf = (assignments) =>
+  ['Error', 'Pendiente', 'Sincronizado'].find((s) => assignments.some((a) => a.calendarSyncStatus === s)) ?? null;
 
 /**
  * Transforma una entidad o registro de Tarea en un objeto DTO limpio para la respuesta de la API.
@@ -83,6 +87,8 @@ export const serializeTask = (t) => {
     completedAt: j.completedAt ?? null,
     assignments,
     assigneeIds: assignments.map((a) => a.userId),
+    reminderOffsets: offsetsOf(j),
+    calendarStatus: calendarStatusOf(j.assignments || []),
     // compatibilidad v1
     assignedTo: assignments.map((a) => a.fullName).filter(Boolean).join(', ') || null,
     activityFormId: j.activityId ?? null,
@@ -129,6 +135,8 @@ const taskData = async (b, transaction, actual = null) => {
     d.dueTime = b.dueTime || null;
   }
   if (b.notes !== undefined) d.notes = text(b.notes, 'notes', 5000);
+  const reminderOffsets = parseOffsets(b.reminderOffsets);
+  if (reminderOffsets !== undefined) d.reminderOffsets = reminderOffsets;
 
   // Validación y vinculación de empresa (por ID o por nombre de fantasía/legal)
   if (b.companyId !== undefined) {
@@ -207,11 +215,9 @@ const syncAssignees = async (task, ids, transaction) => {
   // Obtiene asignaciones actuales para comparar
   const current = await taskRepository.findAssignmentsByTask(task.id, { transaction });
   const toRemove = current.filter((a) => !unique.includes(a.userId));
-  // Remueve asignaciones descartadas y elimina sus eventos en el calendario
-  for (const a of toRemove) {
-    if (a.calendarEventId) googleCalendarRepository.deleteEvent(a.calendarEventId).catch(() => {});
-    await taskRepository.destroyAssignment(a, { transaction });
-  }
+  // Remueve asignaciones descartadas y anota sus eventos de calendario para borrarlos
+  await queueEventDeletions(toRemove, transaction);
+  for (const a of toRemove) await taskRepository.destroyAssignment(a, { transaction });
   // Determina e inserta únicamente los nuevos usuarios asignados
   const add = unique.filter((id) => !current.some((a) => a.userId === id));
   if (add.length) {
@@ -221,26 +227,38 @@ const syncAssignees = async (task, ids, transaction) => {
 };
 
 /**
- * Tareas secundarias posteriores a la asignación de usuarios (notificaciones internas y Google Calendar).
- * Se ejecutan fuera de la transacción principal en modo best-effort para no abortar la persistencia de datos.
- * 
- * @param {Object} authContext - Contexto del usuario que ejecuta la acción ({ currentUserId, currentUserFullName }).
- * @param {Object} task - Tarea asignada.
- * @param {Array<string>} added - Lista de IDs de usuarios recién agregados.
+ * Pone al día los avisos y los eventos de calendario de una tarea. Va dentro de la misma
+ * transacción que la guarda: si el servidor se corta después, el barrido completa lo que falte.
+ *
+ * @param {Object} task - Tarea ya guardada.
+ * @param {Object} transaction - Transacción en curso.
+ * @param {{ assigned?: string[] }} [options] - Personas a las que mandar el mail de asignación.
  */
-const afterAssign = async ({ currentUserId, currentUserFullName }, task, added) => {
-  for (const userId of added) {
-    // Notifica al usuario en la plataforma si no es él mismo quien se asignó
-    if (userId !== currentUserId) {
-      await createNotification(userId, 'tarea_asignada', `${currentUserFullName || 'Te asignaron'}: ${task.title}`, 'tarea', task.id);
-    }
-    // Intenta agendar el evento en el Google Calendar del usuario asignado
-    const row = await taskRepository.findAssignmentWithUser(task.id, userId);
-    if (row?.user) {
-      const r = await googleCalendarRepository.createEventForAssignee(task, row.user);
-      if (r.success) await taskRepository.updateAssignment(row, { calendarEventId: r.eventId });
-    }
+export const planTask = async (task, transaction, options) => {
+  const reminders = await scheduleReminders(task, transaction, options);
+  await markTaskPending(task, transaction);
+  return reminders;
+};
+
+/** Notifica dentro del CRM a las personas recién asignadas (salvo a quien hizo el cambio). */
+const notifyAssigned = async ({ currentUserId, currentUserFullName }, task, added) => {
+  for (const userId of added.filter((id) => id !== currentUserId)) {
+    await createNotification(userId, 'tarea_asignada', `${currentUserFullName || 'Te asignaron'}: ${task.title}`, 'tarea', task.id);
   }
+};
+
+/**
+ * Después de guardar: sincroniza el calendario y arma la respuesta. El mail de asignación sale en
+ * segundo plano. Nada de esto puede hacer fallar el guardado.
+ *
+ * @returns {Promise<{ data: Object, sync: Object }>} Tarea y resultado para mostrar en pantalla.
+ */
+const finishSave = async (taskId, reminders) => {
+  runInBackground(runReminderSweep);
+  const calendar = await syncTask(taskId);
+  const full = await taskRepository.findByIdFull(taskId);
+  const withoutEmail = (full?.assignments || []).filter((a) => a.user && !a.user.email).map((a) => a.user.fullName);
+  return { data: serializeTask(full), sync: { reminders, calendar, withoutEmail } };
 };
 
 /**
@@ -286,10 +304,11 @@ export const getTask = async (id, auth) => {
  * 
  * @param {Object} body - Datos de la tarea a crear.
  * @param {Object} authContext - Contexto del creador ({ currentUserId, currentUserFullName }).
- * @returns {Promise<Object>} Tarea creada y serializada.
+ * @returns {Promise<{ data: Object, sync: Object }>} Tarea creada y resultado de avisos y calendario.
  */
 export const createTask = async (body = {}, { currentUserId, currentUserFullName }) => {
   let added = [];
+  let reminders;
   const task = await taskRepository.runTransaction(async (transaction) => {
     const d = await taskData(body, transaction);
     required(d, ['title']);
@@ -298,12 +317,11 @@ export const createTask = async (body = {}, { currentUserId, currentUserFullName
     // Si no se indicaron asignados, se asigna al propio creador
     const ids = Array.isArray(body.assigneeIds) && body.assigneeIds.length ? body.assigneeIds : [currentUserId];
     added = await syncAssignees(t, ids, transaction);
+    reminders = await planTask(t, transaction, { assigned: added.filter((id) => id !== currentUserId) });
     return t;
   });
-  // Dispara integraciones externas (calendario y notificaciones)
-  await afterAssign({ currentUserId, currentUserFullName }, task, added);
-  const full = await taskRepository.findByIdFull(task.id);
-  return serializeTask(full);
+  await notifyAssigned({ currentUserId, currentUserFullName }, task, added);
+  return finishSave(task.id, reminders);
 };
 
 /**
@@ -314,7 +332,7 @@ export const createTask = async (body = {}, { currentUserId, currentUserFullName
  * @param {number|string} id - ID de la tarea a actualizar.
  * @param {Object} body - Datos a modificar.
  * @param {Object} authContext - Contexto del usuario ({ admin, currentUserId, currentUserFullName }).
- * @returns {Promise<Object>} Tarea actualizada y serializada.
+ * @returns {Promise<{ data: Object, sync: Object }>} Tarea actualizada y resultado de avisos y calendario.
  */
 export const updateTask = async (id, body = {}, { admin, currentUserId, currentUserFullName }) => {
   const t = await taskRepository.findById(id);
@@ -325,15 +343,25 @@ export const updateTask = async (id, body = {}, { admin, currentUserId, currentU
     throw badRequest('El estado se cambia con "Finalizar" o "Reabrir", no desde la edición', { status: 'useEndpoint' });
   }
   let added = [];
+  let reminders;
   await taskRepository.runTransaction(async (transaction) => {
     const d = await taskData(body, transaction, t);
     if (d.title === null) throw badRequest('El título no puede quedar vacío');
     await taskRepository.update(t, d, { transaction });
     added = await syncAssignees(t, body.assigneeIds, transaction);
+    reminders = await planTask(t, transaction, { assigned: added.filter((id) => id !== currentUserId) });
   });
-  await afterAssign({ currentUserId, currentUserFullName }, t, added);
-  const full = await taskRepository.findByIdFull(t.id);
-  return serializeTask(full);
+  await notifyAssigned({ currentUserId, currentUserFullName }, t, added);
+  return finishSave(t.id, reminders);
+};
+
+/** Cambia el estado y ajusta avisos y calendario. Google se actualiza después de responder. */
+const saveStatus = async (task, values) => {
+  await taskRepository.runTransaction(async (transaction) => {
+    await taskRepository.update(task, values, { transaction });
+    await planTask(task, transaction);
+  });
+  runInBackground(() => syncTask(task.id));
 };
 
 /**
@@ -352,8 +380,8 @@ export const completeTask = async (id, { admin, currentUserId, currentUserFullNa
   if (!admin && !assigned) throw forbidden('Solo los asignados o la administración pueden finalizar esta tarea');
   
   // Actualiza el estado a Finalizada y registra la autoría del cierre
-  await taskRepository.update(t, { status: 'Finalizada', completedById: currentUserId, completedAt: new Date() });
-  
+  await saveStatus(t, { status: 'Finalizada', completedById: currentUserId, completedAt: new Date() });
+
   // Si quien la finalizó no es el creador, le envía una notificación avisándole
   if (t.createdById && t.createdById !== currentUserId) {
     await createNotification(t.createdById, 'tarea_finalizada', `${currentUserFullName || 'Un usuario'} finalizó: ${t.title}`, 'tarea', t.id);
@@ -387,14 +415,14 @@ export const changeTaskStatus = async (id, body = {}, auth) => {
     throw forbidden('Solo quien creó la tarea o la administración pueden cancelarla');
   }
   // Limpia los datos de finalización si se reabre o se cancela
-  await taskRepository.update(t, { status, completedById: null, completedAt: null });
+  await saveStatus(t, { status, completedById: null, completedAt: null });
   const full = await taskRepository.findByIdFull(t.id);
   return { message: 'Estado actualizado', data: serializeTask(full) };
 };
 
 /**
  * Elimina una tarea y sus asignaciones asociadas.
- * Remueve los eventos sincronizados en Google Calendar de todos los usuarios asignados.
+ * Los eventos de Google Calendar quedan anotados para borrarse aunque la tarea ya no exista.
  * 
  * @param {number|string} id - ID de la tarea.
  * @param {Object} auth - Contexto de autenticación ({ admin, currentUserId }).
@@ -404,65 +432,10 @@ export const removeTask = async (id, { admin, currentUserId }) => {
   const t = await taskRepository.findById(id);
   if (!t) throw notFound('Tarea');
   if (!admin && t.createdById !== currentUserId) throw forbidden('Solo la administración o quien creó la tarea pueden eliminarla');
-  const assignments = await taskRepository.findAssignmentsByTask(t.id);
-  await taskRepository.destroyWithAssignees(t);
-  // Limpia los eventos agendados en los calendarios de Google
-  for (const a of assignments) {
-    if (a.calendarEventId) googleCalendarRepository.deleteEvent(a.calendarEventId).catch(() => {});
-  }
+  await taskRepository.runTransaction(async (transaction) => {
+    await queueEventDeletions(await taskRepository.findAssignmentsByTask(t.id, { transaction }), transaction);
+    await taskRepository.destroyWithAssignees(t, transaction);
+  });
+  runInBackground(runCalendarSweep);
   return { message: 'Tarea eliminada', id: t.id };
-};
-
-/**
- * Calcula la fecha y hora exacta de vencimiento de una tarea como objeto Date.
- * Considera la zona horaria de Argentina (-03:00) y toma las 23:59 si no se especificó hora.
- * 
- * @param {Object} task - Registro de la tarea.
- * @returns {Date|null} Fecha de vencimiento o null si no posee fecha válida.
- */
-const due = (task) => {
-  if (!task?.dueDate) return null;
-  const time = /^\d{2}:\d{2}$/.test(task.dueTime || '') ? task.dueTime : '23:59';
-  const d = new Date(`${task.dueDate}T${time}:00-03:00`);
-  return Number.isNaN(d.getTime()) ? null : d;
-};
-
-/**
- * Realiza un barrido periódico sobre las tareas pendientes para enviar correos de recordatorio.
- * Envía alertas automáticas cuando faltan 48 horas y 24 horas para el vencimiento de la tarea.
- * Diseñado para ser invocado por jobs/cron programados; nunca arroja excepciones fatales.
- * 
- * @returns {Promise<Object>} Resumen del barrido ({ sent48, sent24, checked }).
- */
-export const runTaskReminderSweep = async () => {
-  // Obtiene asignaciones de tareas que aún no completaron sus recordatorios
-  const rows = await taskRepository.findPendingReminderAssignments();
-  const now = Date.now();
-  let sent48 = 0;
-  let sent24 = 0;
-  for (const row of rows) {
-    const v = due(row.task);
-    if (!v) continue;
-    const hours = (v.getTime() - now) / 3600000;
-    // Si la tarea ya venció, se omite
-    if (hours < 0) continue;
-    // Recordatorio de 48 horas antes
-    if (!row.reminder48hSent && hours <= 48) {
-      if ((await mailRepository.sendTaskReminder(row.task, row.user, 48)).success) {
-        row.reminder48hSent = true;
-        await taskRepository.saveAssignment(row);
-        sent48++;
-      }
-    }
-    // Recordatorio de 24 horas antes
-    if (!row.reminder24hSent && hours <= 24) {
-      if ((await mailRepository.sendTaskReminder(row.task, row.user, 24)).success) {
-        row.reminder24hSent = true;
-        await taskRepository.saveAssignment(row);
-        sent24++;
-      }
-    }
-  }
-  if (sent48 || sent24) console.log(`[taskReminders] Recordatorios enviados — 48h: ${sent48}, 24h: ${sent24}`);
-  return { sent48, sent24, checked: rows.length };
 };

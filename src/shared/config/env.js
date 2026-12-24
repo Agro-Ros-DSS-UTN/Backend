@@ -147,4 +147,32 @@ export const env = {
   // Para que el rate limit vea la IP real detrás del proxy de Hostinger.
   /** Configuración de confianza en proxies inversos (ej. Hostinger/Nginx) para determinar la IP del cliente */
   trustProxy: process.env.TRUST_PROXY ?? (isProd ? '1' : 'false'),
+  // Mails de tareas y Google Calendar. Apagado por defecto: así una PC de desarrollo
+  // conectada a la base real no envía nada. Se prende solo en producción.
+  /** Habilita el envío de mails de tareas y la sincronización con Google Calendar */
+  taskIntegrations: bool('TASK_INTEGRATIONS_ENABLED', false),
+  /** Enviar un mail a la persona cuando le asignan una tarea */
+  taskAssignedEmail: bool('TASK_ASSIGNED_EMAIL', true),
+  /** Dirección pública del CRM, para los links de los mails y del calendario */
+  appUrl: (process.env.APP_URL || list(process.env.FRONTEND_URL)[0] || 'http://localhost:5173').replace(/\/+$/, ''),
+  /** Clave que envía el cron de Hostinger (mínimo 32 caracteres) */
+  cronSecret: process.env.CRON_SECRET || '',
+  /** Casilla que envía los mails del CRM */
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT) || 587,
+    /** true con el puerto 465 (SSL); false con el 587 (STARTTLS) */
+    secure: bool('SMTP_SECURE', (Number(process.env.SMTP_PORT) || 587) === 465),
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+  },
+  /** Credenciales OAuth2 para que cada usuario conecte su Google Calendar */
+  google: {
+    clientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
+    clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
+    redirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI || '',
+    /** Clave de 32 bytes (hex o base64) que cifra los permisos guardados */
+    tokenKey: process.env.GOOGLE_TOKEN_KEY || '',
+  },
 };

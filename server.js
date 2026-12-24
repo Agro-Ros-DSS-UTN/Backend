@@ -17,8 +17,10 @@ import routes from './src/shared/routes/index.js';
 import { authenticateAll } from './src/shared/middlewares/auth.middleware.js';
 import { securityHeaders, apiLimiter } from './src/shared/middlewares/security.middleware.js';
 import { errorHandler, notFoundHandler } from './src/shared/middlewares/errorHandler.middleware.js';
+import { asyncHandler } from './src/shared/utils/http.js';
 import { pendingMigrations, runMigrations } from './src/shared/db/migrator.js';
-import { runTaskReminderSweep } from './src/modules/task/taskReminders.job.js';
+import { requireCronKey } from './src/shared/middlewares/cronAuth.middleware.js';
+import { runTaskJobs } from './src/modules/task/taskReminders.job.js';
 
 // Valida que todas las variables de entorno requeridas estén correctamente configuradas antes de iniciar.
 assertServerEnv();
@@ -91,6 +93,12 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Cron de Hostinger: envía los recordatorios de tareas. No usa sesión sino la clave X-Cron-Key;
+// además despierta la app, que Hostinger apaga cuando pasa un tiempo sin visitas.
+app.post('/api/jobs/task-reminders', requireCronKey, asyncHandler(async (req, res) => {
+  res.json(await runTaskJobs());
+}));
+
 // Middleware global de autenticación: verifica tokens en las rutas de la API
 app.use(authenticateAll);
 
@@ -132,10 +140,12 @@ const start = async () => {
   // Inicia la escucha de conexiones entrantes en el puerto configurado
   app.listen(env.port, () => console.log(`API CRM AgroRos en el puerto ${env.port}`));
 
-  // Recordatorios de tareas (mail 48 h / 24 h antes). Nunca tira abajo el servidor.
-  const sweep = () => runTaskReminderSweep().catch((err) => console.error('[taskReminders]', err.message));
-  sweep(); // Ejecución inmediata al iniciar
-  cron.schedule('*/30 * * * *', sweep); // Ejecución programada cada 30 minutos
+  // Recordatorios de tareas y Google Calendar. Respaldo del cron de Hostinger mientras la app está
+  // despierta. Solo con TASK_INTEGRATIONS_ENABLED=true, para que una PC de desarrollo no envíe mails.
+  if (env.taskIntegrations) {
+    runTaskJobs(); // Al iniciar, lo que quedó atrasado
+    cron.schedule('*/5 * * * *', runTaskJobs);
+  }
 };
 
 // Disparo del proceso de inicio con captura de fallos críticos

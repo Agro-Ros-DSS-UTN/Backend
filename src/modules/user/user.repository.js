@@ -70,7 +70,7 @@ export const findByIdWithZone = (idUser, { withImage = false } = {}) =>
 export const findAllActiveMinimal = () =>
   User.findAll({
     where: { accountStatus: 'Activo' },
-    attributes: ['idUser', 'fullName', 'role'],
+    attributes: ['idUser', 'fullName', 'role', 'email'],
     order: [['fullName', 'ASC']],
   });
 

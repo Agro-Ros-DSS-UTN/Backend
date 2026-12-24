@@ -49,6 +49,9 @@ export const Task = sequelize.define('Task', {
   completedById: { type: DataTypes.STRING(20), allowNull: true },
   // Fecha y hora exacta de finalización
   completedAt: { type: DataTypes.DATE, allowNull: true },
+  // Anticipaciones de los recordatorios en minutos, separadas por coma ("4320,1440").
+  // '' = sin aviso; null = no se eligió (vale el aviso por defecto).
+  reminderOffsets: { type: DataTypes.STRING(60), allowNull: true },
 }, {
   tableName: 'tasks', // Nombre de la tabla física en la base de datos
 });

@@ -97,10 +97,25 @@ El token (JWT HS256) guarda `sub` (usuario), `role` (`admin` o `vendedor`), `tv`
 | GET / PUT / DELETE | `/activities/:id` | T | Detalle / edición / baja |
 | GET | `/attachments/:id` | T | Descarga un adjunto |
 | GET | `/tasks` | T | Tareas asignadas o creadas |
-| POST | `/tasks` | T | Alta: `{ title, type?, priority?, dueDate?, assigneeIds? }` |
+| POST | `/tasks` | T | Alta: `{ title, type?, priority?, dueDate?, dueTime?, assigneeIds?, reminderOffsets? }` (ver abajo) |
 | GET / PUT / DELETE | `/tasks/:id` | T | Detalle / edición / baja |
 | PATCH | `/tasks/:id/complete`, `/tasks/:id/status` | T | Completar / cambiar estado (`Pendiente`, `Finalizada`, `Cancelada`) |
 | GET | `/search?q=` | T | Búsqueda global (empresas, contactos, oportunidades, tareas y órdenes) |
+
+**Recordatorios.** `reminderOffsets` es una lista de minutos de anticipación: `10080` (1 semana), `4320` (3 días), `2880`
+(2 días), `1440` (1 día) y `120` (2 horas, solo con `dueTime`). `[]` = sin aviso; si no se manda, 1 día antes. El alta y la
+edición responden, además de `data`, un bloque `sync`:
+`{ reminders: { scheduled, omitted: [{ offset, reason: 'past' | 'needsTime' }], error? }, calendar: { status, withoutCalendar }, withoutEmail }`.
+`calendar.status`: `synced`, `pending` (se reintenta solo), `error`, `none` (nadie con Google conectado) o `not_configured`.
+
+### Google Calendar del usuario
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| GET | `/google-account` | T | Estado de la conexión propia: `{ configured, status, connectedAt }` |
+| POST | `/google-account/connect` | T | Devuelve la `url` de Google para aceptar el permiso |
+| POST | `/google-account/callback` | T | `{ code, state }` que devolvió Google |
+| DELETE | `/google-account` | T | Desconecta y revoca el permiso |
+| POST | `/api/jobs/task-reminders` | Clave `X-Cron-Key` | Barrido de recordatorios (lo llama el cron) |
 
 ### Planificación
 | Método | Ruta | Acceso | Descripción |

@@ -2,11 +2,11 @@
  * Repositorio de Tareas (Tasks).
  * Capa de acceso a datos que gestiona las operaciones de base de datos con Sequelize para el módulo de tareas:
  * consultas avanzadas con filtrado de visibilidad por rol/usuario, carga de relaciones completas,
- * gestión atómica de asignaciones a responsables, detección de recordatorios y validación de entidades asociadas.
+ * gestión atómica de asignaciones a responsables y validación de entidades asociadas.
  */
 import { Op } from 'sequelize';
 import {
-  sequelize, Task, TaskAssignee, User, Company, Contact, ContactPhone, Activity, Opportunity,
+  sequelize, Task, TaskAssignee, TaskReminder, User, Company, Contact, ContactPhone, Activity, Opportunity,
 } from '../../shared/models/index.js';
 import { applyPagination } from '../../shared/utils/pagination.js';
 
@@ -110,18 +110,18 @@ export const update = (task, data, options = {}) =>
   task.update(data, options);
 
 /**
- * Elimina una tarea y todas sus asignaciones asociadas de forma atómica dentro de una transacción.
+ * Elimina una tarea con sus asignaciones y recordatorios, dentro de la transacción recibida.
  * 
  * @param {Task} task - Instancia de la tarea a eliminar.
+ * @param {Object} transaction - Transacción en curso.
  * @returns {Promise<void>}
  */
-export const destroyWithAssignees = (task) =>
-  sequelize.transaction(async (transaction) => {
-    // Elimina primero los registros de la tabla intermedia de responsables
-    await TaskAssignee.destroy({ where: { taskId: task.id }, transaction });
-    // Elimina luego la tarea principal
-    await task.destroy({ transaction });
-  });
+export const destroyWithAssignees = async (task, transaction) => {
+  // Primero lo que depende de la tarea, después la tarea
+  await TaskReminder.destroy({ where: { taskId: task.id }, transaction });
+  await TaskAssignee.destroy({ where: { taskId: task.id }, transaction });
+  await task.destroy({ transaction });
+};
 
 /**
  * Busca una asignación concreta de una tarea a un usuario.
@@ -132,19 +132,6 @@ export const destroyWithAssignees = (task) =>
  */
 export const findAssignment = (taskId, userId) =>
   TaskAssignee.findOne({ where: { taskId, userId } });
-
-/**
- * Busca una asignación de tarea a un usuario, incluyendo los datos personales del usuario.
- * 
- * @param {number} taskId - ID de la tarea.
- * @param {string|number} userId - ID del usuario.
- * @returns {Promise<TaskAssignee|null>}
- */
-export const findAssignmentWithUser = (taskId, userId) =>
-  TaskAssignee.findOne({
-    where: { taskId, userId },
-    include: [{ model: User, as: 'user', attributes: ['idUser', 'fullName', 'email'] }],
-  });
 
 /**
  * Obtiene todas las asignaciones de usuarios vinculadas a una tarea.
@@ -175,40 +162,6 @@ export const destroyAssignment = (assignment, options = {}) =>
  */
 export const bulkCreateAssignments = (rows, options = {}) =>
   TaskAssignee.bulkCreate(rows, options);
-
-/**
- * Actualiza los datos de una instancia de asignación de tarea.
- * 
- * @param {TaskAssignee} assignment - Instancia de la asignación.
- * @param {Object} data - Datos a actualizar (ej. marcas de recordatorios).
- * @returns {Promise<TaskAssignee>}
- */
-export const updateAssignment = (assignment, data) =>
-  assignment.update(data);
-
-/**
- * Guarda las modificaciones realizadas sobre una instancia de asignación de tarea.
- * 
- * @param {TaskAssignee} assignment - Instancia de asignación.
- * @returns {Promise<TaskAssignee>}
- */
-export const saveAssignment = (assignment) =>
-  assignment.save();
-
-/**
- * Consulta todas las asignaciones de tareas pendientes cuyos recordatorios (a 48h o 24h)
- * aún no han sido enviados, cargando la información de la tarea, empresa y usuario para despachar emails.
- * 
- * @returns {Promise<Array<TaskAssignee>>} Asignaciones con recordatorios pendientes.
- */
-export const findPendingReminderAssignments = () =>
-  TaskAssignee.findAll({
-    where: { [Op.or]: [{ reminder48hSent: false }, { reminder24hSent: false }] },
-    include: [
-      { model: Task, as: 'task', where: { status: 'Pendiente' }, include: [{ model: Company, as: 'company', attributes: ['legalName'] }] },
-      { model: User, as: 'user', attributes: ['idUser', 'fullName', 'email'] },
-    ],
-  });
 
 /**
  * Cuenta la cantidad de usuarios existentes a partir de un conjunto de IDs para validar asignaciones.
